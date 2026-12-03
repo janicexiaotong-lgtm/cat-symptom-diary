@@ -843,23 +843,23 @@ function renderSymptomPage(){
   const color=SYMPTOM_TYPES.find(t=>t.key===window._symptomFilter)?.color||'#9254de';
   const selIdx=window._symptomMonth?mks.indexOf(window._symptomMonth):-1;
   document.getElementById('freqChart').innerHTML=drawBar(labels,data,color,{click:i=>`symptomBarClick(${i})`,selected:selIdx});
-  // 列表（点击柱子→该月该类型；否则按时间范围过滤）
+  // 列表（跟随所选症状类型 + 时间范围联动；点击柱子时再叠加月份）
   const list=document.getElementById('symptomList');
   if(!state.symptoms.length){list.innerHTML='<div class="empty"><div class="emoji">📝</div><p>暂无症状记录</p></div>';return;}
   const sorted=[...state.symptoms].sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
   const conf=SYMPTOM_RANGE_CONF[symptomRange];
-  let shown=sorted,tip='';
+  let shown=sorted.filter(s=>s.type===window._symptomFilter),tip='';
   if(window._symptomMonth){
     const mk=window._symptomMonth;
-    shown=sorted.filter(s=>s.date.slice(0,7)===mk&&s.type===window._symptomFilter);
+    shown=shown.filter(s=>s.date.slice(0,7)===mk);
     tip=`<div style="margin-bottom:10px"><span class="metric-chip active" style="cursor:pointer" onclick="window._symptomMonth=null;renderSymptomPage()">📅 ${mk.slice(0,4)}年${+mk.slice(5)}月 · ${window._symptomFilter} ✕</span></div>`;
   }else if(conf.months>0){
-    const anchor=new Date(sorted[0].date);
+    const anchor=shown.length?new Date(shown[0].date):new Date(sorted[0].date);
     const cut=new Date(anchor);cut.setMonth(cut.getMonth()-conf.months);
     const cutStr=cut.toISOString().slice(0,10);
-    shown=sorted.filter(s=>s.date>=cutStr);
+    shown=shown.filter(s=>s.date>=cutStr);
   }
-  if(!shown.length){list.innerHTML=tip+`<div class="empty" style="padding:24px 10px"><p>${window._symptomMonth?'该月无相关记录':'所选时间范围内暂无症状记录'}</p></div>`;return;}
+  if(!shown.length){list.innerHTML=tip+`<div class="empty" style="padding:24px 10px"><p>${window._symptomMonth?'该月无'+window._symptomFilter+'记录':'所选时间范围内暂无'+window._symptomFilter+'记录'}</p></div>`;return;}
   list.innerHTML=tip+shown.map(s=>{
     const cfg=SYMPTOM_TYPES.find(t=>t.key===s.type)||{emoji:'📝'};
     let desc='';
