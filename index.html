@@ -227,7 +227,7 @@ input[type=file]{display:none}
       <div class="chart-box" id="dashVomitChart"></div>
     </div>
     <div class="card">
-      <div class="card-title"><span>⚖️ 体重变化</span><button class="btn btn-sm btn-outline" onclick="switchPage('weight')">详情</button></div>
+      <div class="card-title"><span id="dashWeightTitle">⚖️ 体重变化</span><button class="btn btn-sm btn-outline" onclick="switchPage('weight')">详情</button></div>
       <div class="chart-box" id="dashWeightChart"></div>
     </div>
     <div class="card">
@@ -1147,45 +1147,54 @@ const WEIGHT_RANGE_CONF={ '3m':{months:3,label:'3个月',meanLabel:'3月均值'}
 function setWeightRange(r){
   weightRange=r;
   document.querySelectorAll('#weightRangeBar .seg-btn').forEach(b=>b.classList.toggle('active',b.dataset.r===r));
-  renderWeightPage();
+  renderWeightPage();renderDashboard();
+}
+// 当前所选时间段的边界：以"最新一条体重记录"为锚点回推（与症状页口径一致），且不超过今天；'all' 从最早记录起
+function weightBounds(sorted){
+  const conf=WEIGHT_RANGE_CONF[weightRange];
+  const todayStr=today();
+  const pad=n=>String(n).padStart(2,'0');
+  const fmt=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+  const lastDate=sorted.length?sorted[sorted.length-1].date:todayStr;
+  const anchorStr=lastDate>todayStr?todayStr:lastDate;
+  let from=anchorStr,label='全部记录';
+  if(conf.months>0){
+    const a=new Date(anchorStr+'T00:00:00');a.setMonth(a.getMonth()-conf.months);
+    from=fmt(a);label='近'+conf.label;
+  }else if(sorted.length){from=sorted[0].date;}
+  // 闭区间 [from, 锚点日期]，窗口结束日就是最新一条记录所在日，避免"近3个月"却横跨数年
+  return {from,to:anchorStr,label,desc:from+' ~ '+anchorStr};
+}
+// ★ 唯一数据源：体重变化计算 / 趋势图 / 历史记录三者共用这一份"时间段内"的记录
+function weightsInRange(sorted){
+  const b=weightBounds(sorted);
+  return {rows:sorted.filter(w=>w.date>=b.from&&w.date<=b.to),b};
 }
 function renderWeightPage(){
   const sorted=[...state.weights].sort((a,b)=>a.date.localeCompare(b.date));
   const summary=document.getElementById('weightSummary');
-  if(!sorted.length){summary.innerHTML='<div class="empty"><div class="emoji">⚖️</div><p>暂无体重记录</p></div>';document.getElementById('weightChart').innerHTML='';document.getElementById('weightList').innerHTML='';return;}
-  const latest=sorted[sorted.length-1];
-  const conf=WEIGHT_RANGE_CONF[weightRange];
-  // 基准点：以最新记录日期为锚点，回推所选范围
-  const anchor=new Date(latest.date);
-  let cutoffStr,refLabel;
-  if(conf.months>0){
-    const cut=new Date(anchor);cut.setMonth(cut.getMonth()-conf.months);
-    cutoffStr=cut.toISOString().slice(0,10);refLabel='较'+conf.label+'前';
-  }else{cutoffStr=sorted[0].date;refLabel='较最早记录';}
-  // 基准点：cutoff 之前最近一次的体重（真正的"N个月前"，而非历史上最早一条）
-  const refWeight=[...sorted].reverse().find(w=>w.date<=cutoffStr);
-  // 均值：所选范围内
-  const inRange=conf.months>0?sorted.filter(w=>w.date>=cutoffStr):sorted;
-  const baseline=inRange.length?+(inRange.reduce((s,w)=>s+w.value,0)/inRange.length).toFixed(2):latest.value;
-
-  let changeStr='-',pctStr='-',changeColor='#999';
-  if(refWeight){
-    const change=+(latest.value-refWeight.value).toFixed(2);
-    const pct=refWeight.value?+(change/refWeight.value*100).toFixed(1):0;
-    changeStr=(change>0?'+':'')+change;pctStr=(pct>0?'+':'')+pct+'%';
-    changeColor=change<0?'#52c41a':change>0?'#ff4d4f':'#999';
-  }
-
-  summary.innerHTML=`<div style="display:flex;justify-content:space-around;text-align:center;margin:10px 0;flex-wrap:wrap;gap:10px"><div><div style="font-size:28px;font-weight:700;color:#9254de">${latest.value}</div><div class="muted">kg 最新</div></div><div><div style="font-size:28px;font-weight:700;color:${changeColor}">${changeStr}</div><div class="muted">kg ${refLabel}</div></div><div><div style="font-size:28px;font-weight:700;color:${changeColor}">${pctStr}</div><div class="muted">变化率</div></div><div><div style="font-size:28px;font-weight:700;color:#722ed1">${baseline}</div><div class="muted">kg ${conf.meanLabel}</div></div></div>`;
-  // 趋势图：按所选时间范围过滤
-  const chartData=inRange.length?inRange:sorted;
   const wc=document.getElementById('weightChart');
-  wc.innerHTML=drawLine(chartData.map(w=>w.date.slice(5)),[{name:'体重',color:'#8E7BB8',data:chartData.map(w=>w.value),unit:'kg'}],{yMin:2.4,yMax:3.8,yTicks:weightTicks()});
+  const list=document.getElementById('weightList');
+  const conf=WEIGHT_RANGE_CONF[weightRange];
+  if(!sorted.length){summary.innerHTML='<div class="empty"><div class="emoji">⚖️</div><p>暂无体重记录</p></div>';wc.innerHTML='';list.innerHTML='';return;}
+  const {rows,b}=weightsInRange(sorted);
+  const rangeNote=`<div class="muted" style="text-align:center;font-size:12px;margin:2px 0 4px">统计范围：${b.desc}（${b.label}）· 共 ${rows.length} 条记录</div>`;
+  const emptyTip=`<div class="empty" style="padding:24px 10px"><p>该时间段（${b.label}：${b.desc}）暂无体重记录</p></div>`;
+  // 该时间段没有数据时不回退到全量，三处一致显示空状态
+  if(!rows.length){summary.innerHTML=rangeNote+emptyTip;wc.innerHTML='';list.innerHTML=emptyTip;return;}
+  // 首条 / 末条 / 均值全部取自时间段内，与下方历史记录完全同源
+  const first=rows[0],latest=rows[rows.length-1];
+  const baseline=+(rows.reduce((s,w)=>s+w.value,0)/rows.length).toFixed(2);
+  const change=+(latest.value-first.value).toFixed(2);
+  const pct=first.value?+(change/first.value*100).toFixed(1):0;
+  const changeStr=(change>0?'+':'')+change,pctStr=(pct>0?'+':'')+pct+'%';
+  const changeColor=change<0?'#52c41a':change>0?'#ff4d4f':'#999';
+  summary.innerHTML=rangeNote+`<div style="display:flex;justify-content:space-around;text-align:center;margin:10px 0;flex-wrap:wrap;gap:10px"><div><div style="font-size:28px;font-weight:700;color:#9254de">${latest.value}</div><div class="muted">kg 本时段最新</div></div><div><div style="font-size:28px;font-weight:700;color:${changeColor}">${changeStr}</div><div class="muted">kg 本时段变化</div></div><div><div style="font-size:28px;font-weight:700;color:${changeColor}">${pctStr}</div><div class="muted">变化率</div></div><div><div style="font-size:28px;font-weight:700;color:#722ed1">${baseline}</div><div class="muted">kg ${conf.meanLabel}</div></div></div>`;
+  // 趋势图：只画时间段内的点
+  wc.innerHTML=drawLine(rows.map(w=>w.date.slice(5)),[{name:'体重',color:'#8E7BB8',data:rows.map(w=>w.value),unit:'kg'}],{yMin:2.4,yMax:3.8,yTicks:weightTicks()});
   bindChartTips(wc);
-  // 历史记录：按所选时间范围过滤（与趋势图联动）
-  const list=document.getElementById('weightList');const rev=[...(inRange.length?inRange:sorted)].reverse();
-  if(!rev.length){list.innerHTML='<div class="empty" style="padding:24px 10px"><p>该时间范围内暂无体重记录</p></div>';}
-  else list.innerHTML=rev.map(w=>`<div class="list-item"><div class="main"><div class="title-row"><span class="title">⚖️ ${w.value} kg</span><span class="tag tag-gray">${w.date}</span></div>${w.note?`<div class="desc">${esc(w.note)}</div>`:''}</div><div class="actions"><button class="btn btn-sm btn-danger" onclick="deleteWeight('${w.id}')">删除</button></div></div>`).join('');
+  // 历史记录：同一份 rows 倒序
+  list.innerHTML=[...rows].reverse().map(w=>`<div class="list-item"><div class="main"><div class="title-row"><span class="title">⚖️ ${w.value} kg</span><span class="tag tag-gray">${w.date}</span></div>${w.note?`<div class="desc">${esc(w.note)}</div>`:''}</div><div class="actions"><button class="btn btn-sm btn-danger" onclick="deleteWeight('${w.id}')">删除</button></div></div>`).join('');
 }
 
 /* ===== 饮水 / 尿量 ===== */
@@ -1426,13 +1435,11 @@ function renderDashboard(){
   const now=new Date();const vlabels=[],vdata=[];
   for(let i=5;i>=0;i--){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const mk=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');vlabels.push((d.getMonth()+1)+'月');vdata.push(state.symptoms.filter(s=>s.type==='呕吐'&&s.date&&s.date.slice(0,7)===mk).length);}
   document.getElementById('dashVomitChart').innerHTML=drawBar(vlabels,vdata,'#D4846A');
-  // 体重趋势（近6个月）
-  const sixMonthsAgo=new Date(now);sixMonthsAgo.setMonth(sixMonthsAgo.getMonth()-6);
-  const sixMonthsAgoStr=sixMonthsAgo.toISOString().slice(0,10);
-  const recentWs=ws.filter(w=>w.date>=sixMonthsAgoStr);
-  const chartWs=recentWs.length?recentWs:ws;
+  // 体重趋势：跟随体重页所选时间段（与体重页变化计算、历史记录同源）
+  const {rows:chartWs,b:wb}=weightsInRange(ws);
+  const dwt=document.getElementById('dashWeightTitle');if(dwt)dwt.textContent='⚖️ 体重变化 · '+wb.label;
   const dwc=document.getElementById('dashWeightChart');
-  dwc.innerHTML=chartWs.length?drawLine(chartWs.map(w=>w.date.slice(5)),[{name:'体重',color:'#8E7BB8',data:chartWs.map(w=>w.value),unit:'kg'}],{yMin:2.4,yMax:3.8,yTicks:weightTicks()}):'<div class="empty" style="padding:20px"><p>暂无体重</p></div>';
+  dwc.innerHTML=chartWs.length?drawLine(chartWs.map(w=>w.date.slice(5)),[{name:'体重',color:'#8E7BB8',data:chartWs.map(w=>w.value),unit:'kg'}],{yMin:2.4,yMax:3.8,yTicks:weightTicks()}):'<div class="empty" style="padding:20px"><p>该时间段暂无体重记录</p></div>';
   if(chartWs.length)bindChartTips(dwc);
   // 最近症状
   const recent=[...state.symptoms].sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time)).slice(0,5);
